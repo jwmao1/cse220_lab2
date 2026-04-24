@@ -46,6 +46,7 @@
 #include "prefetcher/pref.param.h"
 
 #include "bp/bp.h"
+#include "dcache_3c_tracker.h"
 #include "prefetcher/l2l1pref.h"
 #include "prefetcher/pref_common.h"
 #include "prefetcher/stream_pref.h"
@@ -106,6 +107,7 @@ void init_dcache_stage(uns8 proc_id, const char* name) {
 
   /* initialize the cache structure */
   init_cache(&dc->dcache, "DCACHE", DCACHE_SIZE, DCACHE_ASSOC, DCACHE_LINE_SIZE, sizeof(Dcache_Data), DCACHE_REPL);
+  dcache_3c_tracker_init(proc_id, DCACHE_SIZE, DCACHE_ASSOC, DCACHE_LINE_SIZE);
   reset_dcache_stage();
 
   dc->ports = (Ports*)malloc(sizeof(Ports) * DCACHE_BANKS);
@@ -534,6 +536,9 @@ static inline Flag dcache_miss_new_mem_req(Op* op, Addr line_addr, Mem_Req_Type 
 }
 
 static inline void dcache_cacheline_hit(Op* op, Addr line_addr, Dcache_Data* line) {
+  if (op->inst_info->table_info.mem_type == MEM_LD || op->inst_info->table_info.mem_type == MEM_ST)
+    (void)dcache_3c_tracker_record_access(op->proc_id, line_addr, FALSE);
+
   /* prefetching handle */
   if (PREF_FRAMEWORK_ON && (PREF_UPDATE_ON_WRONGPATH || !op->off_path)) {
     // if framework is on use new prefetcher. otherwise old one
@@ -584,6 +589,8 @@ static inline void dcache_cacheline_hit(Op* op, Addr line_addr, Dcache_Data* lin
 }
 
 static inline void dcache_cacheline_miss(Op* op, Addr line_addr) {
+  Dcache_3C_Miss_Type miss_type = DCACHE_3C_MISS_NONE;
+
   if (op->inst_info->table_info.mem_type == MEM_ST)
     STAT_EVENT(op->proc_id, POWER_DCACHE_WRITE_MISS);
   else
@@ -619,6 +626,8 @@ static inline void dcache_cacheline_miss(Op* op, Addr line_addr) {
         break;
       }
 
+      miss_type = dcache_3c_tracker_record_access(op->proc_id, line_addr, TRUE);
+
       if (PREF_UPDATE_ON_WRONGPATH || !op->off_path) {
         pref_dl0_miss(line_addr, op->inst_info->addr);
       }
@@ -630,11 +639,43 @@ static inline void dcache_cacheline_miss(Op* op, Addr line_addr) {
       if (!op->off_path) {
         STAT_EVENT(op->proc_id, DCACHE_MISS);
         STAT_EVENT(op->proc_id, DCACHE_MISS_ONPATH);
+        switch (miss_type) {
+          case DCACHE_3C_MISS_COMPULSORY:
+            STAT_EVENT(op->proc_id, DCACHE_MISS_COMPULSORY);
+            STAT_EVENT(op->proc_id, DCACHE_MISS_COMPULSORY_ONPATH);
+            break;
+          case DCACHE_3C_MISS_CAPACITY:
+            STAT_EVENT(op->proc_id, DCACHE_MISS_CAPACITY);
+            STAT_EVENT(op->proc_id, DCACHE_MISS_CAPACITY_ONPATH);
+            break;
+          case DCACHE_3C_MISS_CONFLICT:
+            STAT_EVENT(op->proc_id, DCACHE_MISS_CONFLICT);
+            STAT_EVENT(op->proc_id, DCACHE_MISS_CONFLICT_ONPATH);
+            break;
+          default:
+            break;
+        }
         STAT_EVENT(op->proc_id, DCACHE_MISS_LD_ONPATH);
         op->oracle_info.dcmiss = TRUE;
         STAT_EVENT(op->proc_id, DCACHE_MISS_LD);
       } else {
         STAT_EVENT(op->proc_id, DCACHE_MISS_OFFPATH);
+        switch (miss_type) {
+          case DCACHE_3C_MISS_COMPULSORY:
+            STAT_EVENT(op->proc_id, DCACHE_MISS_COMPULSORY);
+            STAT_EVENT(op->proc_id, DCACHE_MISS_COMPULSORY_OFFPATH);
+            break;
+          case DCACHE_3C_MISS_CAPACITY:
+            STAT_EVENT(op->proc_id, DCACHE_MISS_CAPACITY);
+            STAT_EVENT(op->proc_id, DCACHE_MISS_CAPACITY_OFFPATH);
+            break;
+          case DCACHE_3C_MISS_CONFLICT:
+            STAT_EVENT(op->proc_id, DCACHE_MISS_CONFLICT);
+            STAT_EVENT(op->proc_id, DCACHE_MISS_CONFLICT_OFFPATH);
+            break;
+          default:
+            break;
+        }
         STAT_EVENT(op->proc_id, DCACHE_MISS_LD_OFFPATH);
         wrongpath_dcmiss = FALSE;
       }
@@ -683,6 +724,8 @@ static inline void dcache_cacheline_miss(Op* op, Addr line_addr) {
         break;
       }
 
+      miss_type = dcache_3c_tracker_record_access(op->proc_id, line_addr, TRUE);
+
       if (ONE_MORE_CACHE_LINE_ENABLE) {
         dcache_miss_extra_access(op, &dc->dcache, line_addr, dc->proc_id, DCACHE_CYCLES);
       }
@@ -690,11 +733,43 @@ static inline void dcache_cacheline_miss(Op* op, Addr line_addr) {
       if (!op->off_path) {
         STAT_EVENT(op->proc_id, DCACHE_MISS);
         STAT_EVENT(op->proc_id, DCACHE_MISS_ONPATH);
+        switch (miss_type) {
+          case DCACHE_3C_MISS_COMPULSORY:
+            STAT_EVENT(op->proc_id, DCACHE_MISS_COMPULSORY);
+            STAT_EVENT(op->proc_id, DCACHE_MISS_COMPULSORY_ONPATH);
+            break;
+          case DCACHE_3C_MISS_CAPACITY:
+            STAT_EVENT(op->proc_id, DCACHE_MISS_CAPACITY);
+            STAT_EVENT(op->proc_id, DCACHE_MISS_CAPACITY_ONPATH);
+            break;
+          case DCACHE_3C_MISS_CONFLICT:
+            STAT_EVENT(op->proc_id, DCACHE_MISS_CONFLICT);
+            STAT_EVENT(op->proc_id, DCACHE_MISS_CONFLICT_ONPATH);
+            break;
+          default:
+            break;
+        }
         STAT_EVENT(op->proc_id, DCACHE_MISS_ST_ONPATH);
         op->oracle_info.dcmiss = TRUE;
         STAT_EVENT(op->proc_id, DCACHE_MISS_ST);
       } else {
         STAT_EVENT(op->proc_id, DCACHE_MISS_OFFPATH);
+        switch (miss_type) {
+          case DCACHE_3C_MISS_COMPULSORY:
+            STAT_EVENT(op->proc_id, DCACHE_MISS_COMPULSORY);
+            STAT_EVENT(op->proc_id, DCACHE_MISS_COMPULSORY_OFFPATH);
+            break;
+          case DCACHE_3C_MISS_CAPACITY:
+            STAT_EVENT(op->proc_id, DCACHE_MISS_CAPACITY);
+            STAT_EVENT(op->proc_id, DCACHE_MISS_CAPACITY_OFFPATH);
+            break;
+          case DCACHE_3C_MISS_CONFLICT:
+            STAT_EVENT(op->proc_id, DCACHE_MISS_CONFLICT);
+            STAT_EVENT(op->proc_id, DCACHE_MISS_CONFLICT_OFFPATH);
+            break;
+          default:
+            break;
+        }
         STAT_EVENT(op->proc_id, DCACHE_MISS_ST_OFFPATH);
         wrongpath_dcmiss = FALSE;
       }
